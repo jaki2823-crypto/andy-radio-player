@@ -4,7 +4,14 @@
 <body><div id="p"></div>
 <script>
 var p = null, ready = false, queue = [];
-function send(m){ m.__radioBridge = true; parent.postMessage(m, '*'); }
+var RES = new URLSearchParams(location.search).get('res') || '';
+var isDui = (window.top === window) && RES !== '';
+function send(m){
+  m.__radioBridge = true;
+  if (isDui) {
+    fetch('https://' + RES + '/bridgeEvent', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(m) }).catch(function(){});
+  } else if (window.parent !== window) parent.postMessage(m, '*');
+}
 function run(m){
   if (!ready) { queue.push(m); return; }
   switch (m.cmd) {
@@ -26,7 +33,12 @@ function onYouTubeIframeAPIReady(){
     } });
   setInterval(function(){ if (ready && p.getCurrentTime) send({ ev: 'time', cur: p.getCurrentTime() || 0, dur: p.getDuration() || 0 }); }, 500);
 }
-window.addEventListener('message', function(e){ if (e.source !== parent) return; var m = e.data || {}; if (m.__radioCmd) run(m); });
+window.addEventListener('message', function(e){
+  if (!isDui && e.source !== parent) return;
+  var m = e.data;
+  if (typeof m === 'string') { try { m = JSON.parse(m); } catch (x) { return; } }
+  if (m && m.__radioCmd) run(m);
+});
 send({ ev: 'loaded' });
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>
