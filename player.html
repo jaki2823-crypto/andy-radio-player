@@ -6,20 +6,23 @@
 // Pagina puente de andy_vehicle_radio.
 // Crea el iframe de YouTube a mano con referrerpolicy explicito y prueba primero youtube-nocookie.com
 // y despues youtube.com si el video se rechaza (CEF de FiveM no siempre envia el Referer).
-var RES = new URLSearchParams(location.search).get('res') || '';
+var QS = new URLSearchParams(location.search);
+var RES = QS.get('res') || '';
+var SID = QS.get('sid') || '';
 var isDui = (window.top === window) && RES !== '';
 var HOSTS = ['https://www.youtube-nocookie.com', 'https://www.youtube.com'];
 var EMBED_ERR = [101, 150, 152, 153];
-var apiReady = false, p = null, playerReady = false, hostIdx = 0, currentId = null, vol = 45, pending = [];
+var apiReady = false, p = null, playerReady = false, hostIdx = 0, currentId = null, startAt = 0, vol = 45, pending = [];
 
 function send(m){
-  m.__radioBridge = true;
+  m.__radioBridge = true; m.sid = SID;
   if (isDui) fetch('https://' + RES + '/bridgeEvent', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(m) }).catch(function(){});
   else if (window.parent !== window) parent.postMessage(m, '*');
 }
 function log(t){ send({ ev: 'log', text: t }); }
 
 function build(id){
+  var t0 = Math.floor(startAt || 0);
   playerReady = false;
   if (p && p.destroy) { try { p.destroy(); } catch (e) {} }
   var box = document.getElementById('box'); box.innerHTML = '';
@@ -28,24 +31,25 @@ function build(id){
   f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
   f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
   var q = 'enablejsapi=1&autoplay=1&controls=0&disablekb=1&fs=0&rel=0&playsinline=1&iv_load_policy=3'
+        + (t0 > 0 ? '&start=' + t0 : '')
         + '&origin=' + encodeURIComponent(location.origin)
         + '&widget_referrer=' + encodeURIComponent(location.origin + location.pathname);
   f.src = HOSTS[hostIdx] + '/embed/' + id + '?' + q;
   box.appendChild(f);
   log('cargando ' + id + ' via ' + HOSTS[hostIdx]);
   p = new YT.Player('yt', { events: {
-    onReady: function(){ playerReady = true; p.setVolume(vol); p.playVideo(); pending.splice(0).forEach(run); },
+    onReady: function(){ playerReady = true; p.setVolume(vol); if (startAt > 1) p.seekTo(startAt, true); p.playVideo(); pending.splice(0).forEach(run); },
     onStateChange: function(e){ var d = p.getVideoData ? p.getVideoData() : {}; send({ ev: 'state', state: e.data, title: d.title, author: d.author }); },
     onError: function(e){
       log('error ' + e.data + ' via ' + HOSTS[hostIdx]);
-      if (EMBED_ERR.indexOf(e.data) >= 0 && hostIdx + 1 < HOSTS.length) { hostIdx++; build(currentId); return; }
+      if (EMBED_ERR.indexOf(e.data) >= 0 && hostIdx + 1 < HOSTS.length) { hostIdx++; startAt = playerReady && p.getCurrentTime ? (p.getCurrentTime() || startAt) : startAt; build(currentId); return; }
       send({ ev: 'error', code: e.data });
     }
   } });
 }
 
 function run(m){
-  if (m.cmd === 'load') { currentId = m.id; hostIdx = 0; build(m.id); return; }
+  if (m.cmd === 'load') { currentId = m.id; startAt = +m.t || 0; hostIdx = 0; if (!apiReady) { pending.push(m); return; } build(m.id); return; }
   if (m.cmd === 'vol') { vol = m.v; if (playerReady) p.setVolume(vol); return; }
   if (!playerReady) { pending.push(m); return; }
   switch (m.cmd) {
@@ -59,6 +63,7 @@ function run(m){
 function onYouTubeIframeAPIReady(){
   apiReady = true;
   send({ ev: 'ready' });
+  pending.splice(0).forEach(run);
   setInterval(function(){ if (playerReady && p.getCurrentTime) send({ ev: 'time', cur: p.getCurrentTime() || 0, dur: p.getDuration() || 0 }); }, 500);
 }
 window.addEventListener('message', function(e){
